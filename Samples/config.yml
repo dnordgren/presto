@@ -1,0 +1,7 @@
+# Presto settings. Every key is optional; omitted keys use the built-in defaults.
+disabled_apps:
+  - com.1password.1password
+clipboard_threshold: 20
+paste_restore_delay_ms: 120
+undo_backspace: true
+shell_timeout_ms: 2000

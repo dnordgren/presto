@@ -1,0 +1,55 @@
+# Sample Presto matches. This is a subset of Espanso's YAML match format.
+global_vars:
+  - name: today
+    type: date
+    params:
+      format: "%Y-%m-%d"
+
+matches:
+  - trigger: ":sig"
+    replace: "Best,\nDerek"
+
+  - triggers: [":dt", ":date"]
+    replace: "{{mydate}}"
+    vars:
+      - name: mydate
+        type: date
+        params:
+          format: "%Y-%m-%d"
+          offset: 0
+
+  - trigger: "teh"
+    replace: "the"
+    word: true
+    propagate_case: true
+
+  - trigger: ":mdlink"
+    replace: "[$|$]({{clip}})"
+    vars:
+      - name: clip
+        type: clipboard
+
+  - trigger: ":uuid"
+    replace: "{{out}}"
+    vars:
+      - name: out
+        type: shell
+        params:
+          cmd: "uuidgen | tr '[:upper:]' '[:lower:]'"
+          trim: true
+
+  - trigger: ":greet"
+    replace: "Hello {{name}}"
+    vars:
+      - name: name
+        type: echo
+        params:
+          echo: "there"
+
+  - trigger: ":pick"
+    replace: "{{choice}}"
+    vars:
+      - name: choice
+        type: random
+        params:
+          choices: ["alpha", "beta", "gamma"]

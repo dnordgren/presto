@@ -1,0 +1,83 @@
+import Foundation
+
+public protocol ClipboardReading: AnyObject {
+    /// UTF-8 plain text currently on the clipboard, or an empty string when the clipboard is not text.
+    func plainText() -> String
+}
+
+public final class StaticClipboard: ClipboardReading {
+    public var text: String
+
+    public init(text: String) {
+        self.text = text
+    }
+
+    public func plainText() -> String {
+        text
+    }
+}
+
+public enum CursorMarker {
+    public static let token = "$|$"
+
+    /// Removes the first `$|$` and reports how many grapheme clusters follow it.
+    public static func extract(_ text: String) -> (text: String, backSteps: Int) {
+        guard let range = text.range(of: token) else {
+            return (text, 0)
+        }
+        let after = text[range.upperBound...]
+        var stripped = text
+        stripped.removeSubrange(range)
+        return (stripped, after.count)
+    }
+}
+
+public enum InjectionMethod: Equatable {
+    /// Each string is at most 20 UTF-16 code units, so `CGEventKeyboardSetUnicodeString` will not truncate it.
+    case unicodeChunks([String])
+    case clipboard
+}
+
+public enum InjectionPlanner {
+    public static let unicodeChunkLimit = 20
+
+    /// Newlines, or a UTF-16 length above `threshold`, use the clipboard paste path.
+    /// A single grapheme longer than 20 UTF-16 units also uses the clipboard, because
+    /// splitting it would corrupt the character.
+    public static func plan(text: String, threshold: Int) -> InjectionMethod {
+        if text.isEmpty {
+            return .unicodeChunks([])
+        }
+        if text.contains("\n") || text.contains("\r") || text.utf16.count > threshold {
+            return .clipboard
+        }
+        guard let chunks = chunks(of: text, limit: unicodeChunkLimit) else {
+            return .clipboard
+        }
+        return .unicodeChunks(chunks)
+    }
+
+    static func chunks(of text: String, limit: Int) -> [String]? {
+        var pieces: [String] = []
+        var current = ""
+        var units = 0
+        for character in text {
+            let characterUnits = String(character).utf16.count
+            if characterUnits > limit {
+                return nil
+            }
+            if units + characterUnits > limit {
+                pieces.append(current)
+                current = String(character)
+                units = characterUnits
+            } else {
+                current.append(character)
+                units += characterUnits
+            }
+        }
+        if !current.isEmpty {
+            pieces.append(current)
+        }
+        return pieces
+    }
+}
