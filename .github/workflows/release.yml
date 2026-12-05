@@ -200,11 +200,33 @@ jobs:
             exit 1
           fi
           brew --version
-          echo "== brew style =="
-          brew style --cask "$rendered" 2>&1 | tee dist/cask-style.log
-          echo "== brew audit --cask (offline; the release URL does not exist on a dry run) =="
-          brew audit --cask "$rendered" 2>&1 | tee dist/cask-audit.log
+          # Homebrew 7 rejects cask paths. Install the rendered file into a
+          # local tap and check it by name. This does not push anywhere.
+          if ! git config --global user.name >/dev/null 2>&1; then
+            git config --global user.name "github-actions[bot]"
+            git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          fi
+          brew tap-new dnordgren/presto
+          tap_dir="$(brew --repository dnordgren/presto)"
+          mkdir -p "${tap_dir}/Casks"
+          cp "$rendered" "${tap_dir}/Casks/presto.rb"
+          echo "== brew style --cask dnordgren/presto/presto =="
+          brew style --cask dnordgren/presto/presto 2>&1 | tee dist/cask-style.log
+          echo "== brew audit --cask dnordgren/presto/presto =="
+          echo "Offline audit: the release URL is not fetched. A dry run has not published it."
+          brew audit --cask dnordgren/presto/presto 2>&1 | tee dist/cask-audit.log
           echo "Rendered cask passed brew style and brew audit --cask."
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: presto-macos
+          path: |
+            dist/Presto-*.zip
+            dist/Presto-*.zip.sha256
+            dist/zip-listing.txt
+            dist/homebrew-tap/Casks/presto.rb
+          if-no-files-found: error
 
       - name: Publish release assets
         if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -239,17 +261,6 @@ jobs:
               --notes "Release ${TAG_NAME}"
           fi
           gh release view "$TAG_NAME"
-
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: presto-macos
-          path: |
-            dist/Presto-*.zip
-            dist/Presto-*.zip.sha256
-            dist/zip-listing.txt
-            dist/homebrew-tap/Casks/presto.rb
-          if-no-files-found: error
 
       - name: Upload build log
         if: always()
