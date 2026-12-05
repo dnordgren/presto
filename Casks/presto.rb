@@ -10,7 +10,7 @@ cask "presto" do
   desc "Menu bar text expander"
   homepage "https://github.com/dnordgren/presto"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Presto.app"
 
