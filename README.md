@@ -4,15 +4,37 @@ Presto is a single-process macOS menu bar text expander. It implements the core 
 
 This is an original implementation of the written spec. It does not copy Espanso source.
 
+## Installation
+
+### Homebrew
+
+Presto is a menu-bar app, so the Homebrew package is a cask at `Casks/presto.rb` in this repository. docpull publishes the same way from `Formula/docpull.rb` in the docpull repository: the release workflow commits the updated Ruby file to `main` with the default `GITHUB_TOKEN`. There is no separate `homebrew-*` repository.
+
+After the first GitHub release exists:
+
+```bash
+brew tap dnordgren/presto https://github.com/dnordgren/presto
+brew install --cask dnordgren/presto/presto
+```
+
+The one-liner `brew install --cask dnordgren/presto/presto` (the form docpull's README uses) asks Homebrew for `github.com/dnordgren/homebrew-presto`. That repository is not part of this setup. The `brew tap` command above points the tap at this repo, which is what makes the cask installable. To make the one-liner work later, add a GitHub redirect from `dnordgren/homebrew-presto` to `dnordgren/presto` (rename this repo to `homebrew-presto`, then rename it back). docpull's `brew install dnordgren/docpull/docpull` has the same requirement, and `dnordgren/homebrew-docpull` is not a separate repo either.
+
+The cask copies `Presto.app` to `/Applications`. The build is ad-hoc signed and not notarized. If Gatekeeper blocks it, right-click Presto in Finder and choose Open. Then grant Accessibility and Input Monitoring (see below). Upgrading changes the ad-hoc signature, so macOS asks for those permissions again.
+
+`Casks/presto.rb` stays at version `0.0.0` until the release workflow rewrites `version` and `sha256` after a tag build.
+
 ## Layout
 
 ```
+VERSION                   MAJOR.MINOR.PATCH stamped into the app and the cask
 Package.swift
+Casks/presto.rb           Homebrew cask, updated by the release workflow
 Sources/ExpanderCore/     YAML loading, ring buffer, matcher, case, templates
 Sources/Presto/           macOS menu bar app (compiled out on Linux)
 Tests/ExpanderCoreTests/
 Samples/                  config.yml and match/base.yml
 scripts/build-app.sh      macOS .app packaging
+.github/workflows/release.yml
 ```
 
 `ExpanderCore` links only Foundation and [Yams](https://github.com/jpsim/Yams). Every `Presto` source file is wrapped in `#if canImport(AppKit)`, except `main.swift`, which prints an error and exits on other platforms.
@@ -37,7 +59,9 @@ swift build
 open dist/Presto.app
 ```
 
-`scripts/build-app.sh` runs `swift build -c release`, assembles `dist/Presto.app` with `LSUIElement = true` and bundle id `com.dnordgren.presto`, and ad-hoc signs it (`codesign --force --deep --sign -`). Grant permissions to that bundle, not to a raw `swift run` binary. Rebuilding changes the ad-hoc signature, and macOS will ask for the permissions again.
+`scripts/build-app.sh` runs `swift build -c release`, assembles `dist/Presto.app` with `LSUIElement = true` and bundle id `com.dnordgren.presto`, stamps `CFBundleShortVersionString` from the `VERSION` file, and ad-hoc signs it (`codesign --force --deep --sign -`). Grant permissions to that bundle, not to a raw `swift run` binary. Rebuilding changes the ad-hoc signature, and macOS will ask for the permissions again.
+
+A host-architecture build is the default. The release workflow passes `PRESTO_ARCHES=arm64,x86_64`, which builds each slice with `--triple` (`arm64-apple-macosx14.0` and `x86_64-apple-macosx14.0`) and combines them with `lipo`. The script exits if a requested architecture is missing from the binary. `PRESTO_SWIFT_VERBOSE=1` adds SwiftPM's `-v` log.
 
 You can also run an unsigned debug build with `swift run Presto`. Accessibility and Input Monitoring are much more reliable against the signed `.app`.
 
@@ -87,6 +111,55 @@ Copy `Samples/` over the config directory to start from the shipped triggers (`:
 A YAML syntax error or a match with no trigger rejects the whole reload. The previous `MatchIndex` stays active and the menu shows a config error line. Saving a valid file again swaps it in. The watcher debounces 250 ms on top of the FSEvents latency, so a successful edit shows up within a second without restarting.
 
 Shell variables run `shell -c` (default `/bin/sh`) for whatever command is in your YAML. Treat match files as code.
+
+## Release
+
+`VERSION` is the only version number. It is `MAJOR.MINOR.PATCH`. The release workflow (`.github/workflows/release.yml`, workflow name `Release`) reads that file.
+
+A push of a tag named `v` plus the contents of `VERSION` builds the app. `workflow_dispatch` builds it too, and uploads a workflow artifact, but does not publish a GitHub release and does not update the cask. That dispatch is how to compile on a Mac before the first tag. The macOS sources have not been compiled on a Mac yet, so treat the first Actions run as the first real build: the job prints `sw_vers`, Xcode, the SDK, and `swift --version`, then runs `scripts/build-app.sh` with its log saved as the `build-log` artifact even when the build fails.
+
+To cut a release:
+
+1. Set `VERSION` to the version you want, commit it, and merge to `main`. The file in this tree starts at `1.0.0`, which matches the bundle version the packager used to hardcode. Change it before tagging if the first public release should be a different number.
+2. Tag the commit that is on `main` and push the tag. The tag must be exactly `v` plus `VERSION`. The workflow checks the tag against `VERSION` in the tagged commit and again against `VERSION` on `main`.
+
+```bash
+version="$(tr -d '[:space:]' < VERSION)"
+git tag "v${version}"
+git push origin "v${version}"
+```
+
+On that tag push the workflow:
+
+1. Runs on `macos-latest` and builds a universal (arm64 + x86_64) `dist/Presto.app`. It fails if either slice is missing.
+2. Zips it with `ditto` so `Presto.app` is at the root of the archive, writes SHA-256 files, and publishes these GitHub release assets:
+   - `Presto-<version>-macos.zip` (the cask downloads this)
+   - `Presto-<version>-macos.zip.sha256`
+   - `Presto-macos.zip` (stable name, same bytes, same idea as docpull's `docpull_amd64.deb`)
+   - `Presto-macos.zip.sha256`
+3. Downloads that versioned zip back, checks the SHA-256 against the build, and commits `Casks/presto.rb` to `main` as `github-actions[bot]` (`chore: update cask for vX.Y.Z`).
+
+Authentication is the workflow's `permissions: contents: write` token (`github.token` / `GH_TOKEN`). There is no tap token and no extra secret. The same token publishes the release and pushes the cask commit. If `main` requires pull requests or blocks the Actions bot, the cask step fails on `git push origin main`.
+
+To compile on a Mac without publishing:
+
+```bash
+gh workflow run Release --ref main
+gh run list --workflow=release.yml
+gh run watch
+```
+
+If a tag build fails before a release is created, fix `main`, delete the tag, and push it again from the updated `main` commit:
+
+```bash
+version="$(tr -d '[:space:]' < VERSION)"
+git push origin ":refs/tags/v${version}"
+git tag -d "v${version}"
+git tag "v${version}"
+git push origin "v${version}"
+```
+
+Re-running a failed tag workflow from the Actions tab keeps the `push` event, so a retry of an unchanged commit still publishes. `workflow_dispatch` never publishes, including when `--ref` is a tag. That matches docpull.
 
 ## Acceptance checklist
 
