@@ -1,10 +1,12 @@
 # Release automation for Presto.
 #
 # Mirrors dnordgren/docpull .github/workflows/release.yml:
-#   - runs on a pushed v* tag, and on workflow_dispatch
+#   - runs on a pushed v* tag, on workflow_dispatch, and on pull_request
 #   - the tag must equal v plus the VERSION file (docpull reads pyproject.toml)
-#   - release assets are uploaded with the default GITHUB_TOKEN
-#   - Homebrew metadata is committed back to main by github-actions[bot]
+#   - release assets are uploaded with the default GITHUB_TOKEN on tag pushes only
+#   - Homebrew metadata is committed back to main by github-actions[bot] on tag pushes only
+#   - pull requests dry-run the build: test, universal .app, zip, checksum, cask audit
+#     They do not create a release, a tag, or a cask commit.
 #
 # Deviation: Presto is a GUI .app, so the tap file is Casks/presto.rb
 # (a cask) instead of Formula/docpull.rb (a formula). The cask sha256 is of
@@ -17,7 +19,13 @@ on:
   push:
     tags:
       - "v*"
+  pull_request:
   workflow_dispatch:
+
+# Cancel a superseded PR build. Tag pushes are not cancelled.
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write
@@ -67,7 +75,7 @@ jobs:
           echo "VERSION=${version}"
 
       - name: Validate release tag
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
           set -euo pipefail
           expected="v${{ steps.version.outputs.version }}"
@@ -77,6 +85,18 @@ jobs:
             echo "Bump VERSION, merge it to main, then tag that commit." >&2
             exit 1
           fi
+
+      - name: Run tests
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          echo "event=${GITHUB_EVENT_NAME} ref=${GITHUB_REF} ref_type=${GITHUB_REF_TYPE}"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "Tag push: a release and cask commit run only after this build succeeds."
+          else
+            echo "Dry run: this run will not create a release, a tag, or a cask commit."
+          fi
+          swift test 2>&1 | tee dist/swift-test.log
 
       - name: Build Presto.app
         run: |
@@ -118,16 +138,86 @@ jobs:
           fi
           echo "sha256=${sha256}" >> "$GITHUB_OUTPUT"
           echo "asset=Presto-${version}-macos.zip" >> "$GITHUB_OUTPUT"
+          bytes="$(stat -f%z "$versioned")"
+          echo "artifact_bytes=${bytes}"
+          ls -lh "$versioned" "$stable"
           echo "Release asset SHA-256: ${sha256}"
 
+      - name: Audit rendered Homebrew cask
+        env:
+          CASK_VERSION: ${{ steps.version.outputs.version }}
+          CASK_SHA256: ${{ steps.checksum.outputs.sha256 }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: |
+          set -euo pipefail
+          rendered="dist/homebrew-tap/Casks/presto.rb"
+          mkdir -p dist/homebrew-tap/Casks
+          export RENDERED_CASK="$rendered"
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          source = Path("Casks/presto.rb")
+          if not source.is_file():
+              sys.exit(f"Missing {source}")
+          text = source.read_text()
+          version = os.environ["CASK_VERSION"]
+          sha = os.environ["CASK_SHA256"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              sys.exit(f"Refusing to render version {version!r}")
+          if not re.fullmatch(r"[0-9a-f]{64}", sha):
+              sys.exit(f"Refusing to render sha256 {sha!r}")
+          new, n_ver = re.subn(
+              r'^  version "[^"]+"$',
+              f'  version "{version}"',
+              text,
+              count=1,
+              flags=re.M,
+          )
+          if n_ver != 1:
+              sys.exit("version stanza not found in Casks/presto.rb")
+          new, n_sha = re.subn(
+              r'^  sha256 "[0-9a-fA-F]{64}"$',
+              f'  sha256 "{sha}"',
+              new,
+              count=1,
+              flags=re.M,
+          )
+          if n_sha != 1:
+              sys.exit("sha256 stanza not found in Casks/presto.rb")
+          dest = Path(os.environ["RENDERED_CASK"])
+          dest.write_text(new)
+          print(f"Rendered {dest} version={version}")
+          print(new)
+          PY
+          if ! git diff --quiet -- Casks/presto.rb; then
+            echo "Cask audit modified Casks/presto.rb. Dry runs must leave it untouched." >&2
+            git diff -- Casks/presto.rb >&2
+            exit 1
+          fi
+          brew --version
+          echo "== brew style =="
+          brew style --cask "$rendered" 2>&1 | tee dist/cask-style.log
+          echo "== brew audit --cask (offline; the release URL does not exist on a dry run) =="
+          brew audit --cask "$rendered" 2>&1 | tee dist/cask-audit.log
+          echo "Rendered cask passed brew style and brew audit --cask."
+
       - name: Publish release assets
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "push" || "${GITHUB_REF_TYPE}" != "tag" ]]; then
+            echo "Refusing to publish a release for event=${GITHUB_EVENT_NAME} ref_type=${GITHUB_REF_TYPE}." >&2
+            exit 1
+          fi
           assets=(
             "dist/Presto-${VERSION}-macos.zip"
             "dist/Presto-${VERSION}-macos.zip.sha256"
@@ -158,6 +248,7 @@ jobs:
             dist/Presto-*.zip
             dist/Presto-*.zip.sha256
             dist/zip-listing.txt
+            dist/homebrew-tap/Casks/presto.rb
           if-no-files-found: error
 
       - name: Upload build log
@@ -165,14 +256,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: dist/build-app.log
+          path: |
+            dist/build-app.log
+            dist/swift-test.log
+            dist/cask-style.log
+            dist/cask-audit.log
           if-no-files-found: warn
 
   homebrew-cask:
     name: Update Homebrew cask
     runs-on: ubuntu-24.04
     needs: macos-app
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
 
     steps:
       - name: Check out main
@@ -193,6 +288,10 @@ jobs:
           BUILT_VERSION: ${{ needs.macos-app.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "push" || "${GITHUB_REF_TYPE}" != "tag" ]]; then
+            echo "Refusing to update the cask for event=${GITHUB_EVENT_NAME} ref_type=${GITHUB_REF_TYPE}." >&2
+            exit 1
+          fi
           expected="v${{ steps.version.outputs.version }}"
           actual="${GITHUB_REF_NAME}"
           if [[ "$actual" != "$expected" ]]; then

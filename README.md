@@ -116,7 +116,7 @@ Shell variables run `shell -c` (default `/bin/sh`) for whatever command is in yo
 
 `VERSION` is the only version number. It is `MAJOR.MINOR.PATCH`. The release workflow (`.github/workflows/release.yml`, workflow name `Release`) reads that file.
 
-A push of a tag named `v` plus the contents of `VERSION` builds the app. `workflow_dispatch` builds it too, and uploads a workflow artifact, but does not publish a GitHub release and does not update the cask. That dispatch is how to compile on a Mac before the first tag. The macOS sources have not been compiled on a Mac yet, so treat the first Actions run as the first real build: the job prints `sw_vers`, Xcode, the SDK, and `swift --version`, then runs `scripts/build-app.sh` with its log saved as the `build-log` artifact even when the build fails.
+A push of a tag named `v` plus the contents of `VERSION` builds the app and publishes the release. Pull requests run the same build as a dry run: `swift test`, the universal `Presto.app`, the zip and SHA-256, a workflow artifact, and `brew style` / `brew audit --cask` on a rendered copy of the cask. A pull request does not create a release, a tag, or a cask commit. `workflow_dispatch` is the same dry run. The job prints `sw_vers`, Xcode, the SDK, and `swift --version`, and uploads `build-log` even when the build fails.
 
 To cut a release:
 
