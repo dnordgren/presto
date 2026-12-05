@@ -152,7 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
     }
 
     private func promptForAccessibility() -> Bool {
-        let options = [kAXTrustedCheckOptionPrompt: true] as CFDictionary
+        // Newer SDKs import this CFString constant as Unmanaged<CFString>.
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let options = [promptKey: true] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
     }
 

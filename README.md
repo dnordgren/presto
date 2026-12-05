@@ -37,7 +37,7 @@ scripts/build-app.sh      macOS .app packaging
 .github/workflows/release.yml
 ```
 
-`ExpanderCore` links only Foundation and [Yams](https://github.com/jpsim/Yams). Every `Presto` source file is wrapped in `#if canImport(AppKit)`, except `main.swift`, which prints an error and exits on other platforms.
+`ExpanderCore` links only Foundation and [Yams](https://github.com/jpsim/Yams). Every `Presto` source file is wrapped in `#if canImport(AppKit)`, except `PrestoMain.swift`, which prints an error and exits on other platforms. The entry file is not named `main.swift`, because that filename is top-level code and cannot also carry `@main`.
 
 ## Build and test on Linux
 
