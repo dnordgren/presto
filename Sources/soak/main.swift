@@ -8,15 +8,27 @@ import Glibc
 import Musl
 #endif
 
-// Linux reads RSS from /proc. On macOS this returns -1; measure with `footprint` there.
+// Reads phys_footprint via task_info on Darwin, and RSS from /proc/self/statm on Linux.
 
 final class Clip: ClipboardReading { func plainText() -> String { "https://example.com/clip" } }
 final class NoShell: ShellRunning { func run(command: String, shell: String, timeoutMs: Int) -> ShellResult { ShellResult(stdout: "out\n", timedOut: false, terminationStatus: 0) } }
 
 func rssKB() -> Int {
+    #if canImport(Darwin)
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let kr = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    guard kr == KERN_SUCCESS else { return -1 }
+    return Int(info.phys_footprint / 1024)
+    #else
     guard let s = try? String(contentsOfFile: "/proc/self/statm", encoding: .utf8) else { return -1 }
     let parts = s.split(separator: " ")
     return (Int(parts[1]) ?? 0) * Int(sysconf(Int32(_SC_PAGESIZE))) / 1024
+    #endif
 }
 
 let args = CommandLine.arguments
