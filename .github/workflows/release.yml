@@ -212,6 +212,8 @@ jobs:
           cp "$rendered" "${tap_dir}/Casks/presto.rb"
           echo "== brew style --cask dnordgren/presto/presto =="
           brew style --cask dnordgren/presto/presto 2>&1 | tee dist/cask-style.log
+          echo "== brew trust --cask dnordgren/presto/presto =="
+          brew trust --cask dnordgren/presto/presto
           echo "== brew audit --cask dnordgren/presto/presto =="
           echo "Offline audit: the release URL is not fetched. A dry run has not published it."
           brew audit --cask dnordgren/presto/presto 2>&1 | tee dist/cask-audit.log
