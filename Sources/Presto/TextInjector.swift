@@ -151,10 +151,9 @@ private enum LayoutPasteKey {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
             return MacKeyCode.letterV
         }
-        // Newer SDKs import this CFString constant as Unmanaged<CFString>, same as
-        // kAXTrustedCheckOptionPrompt.
-        let layoutKey = kTISPropertyUnicodeKeyLayoutData.takeUnretainedValue()
-        guard let raw = TISGetInputSourceProperty(source, layoutKey) else {
+        // This constant is already a CFString on the current SDK. The accessibility
+        // prompt key is the one imported as Unmanaged<CFString>.
+        guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
             return MacKeyCode.letterV
         }
         let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
@@ -164,7 +163,7 @@ private enum LayoutPasteKey {
         let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
         var deadKeyState: UInt32 = 0
         var chars = [UniChar](repeating: 0, count: 4)
-        var length: UniCharCount = 0
+        var length = 0
         let keyboardType = UInt32(LMGetKbdType())
         for code in UInt16(0)..<128 {
             deadKeyState = 0
@@ -176,7 +175,7 @@ private enum LayoutPasteKey {
                 keyboardType,
                 OptionBits(kUCKeyTranslateNoDeadKeysMask),
                 &deadKeyState,
-                UniCharCount(chars.count),
+                chars.count,
                 &length,
                 &chars
             )

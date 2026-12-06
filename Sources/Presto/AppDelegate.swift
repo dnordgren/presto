@@ -1,6 +1,7 @@
 #if canImport(AppKit)
 import AppKit
 import ApplicationServices
+import ExpanderCore
 import Foundation
 import os
 
