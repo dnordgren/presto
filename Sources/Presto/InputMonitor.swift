@@ -86,8 +86,6 @@ final class InputMonitor {
         // user keys. It only drops a re-entrant delivery if `CGEvent.post` invokes
         // the callback off the main thread while a burst is in flight. Self-loop
         // prevention for events posted on the main thread is the tag check above.
-        // UNVERIFIED on macOS: confirm a replacement that contains its own trigger
-        // expands once and that this branch is not required for that.
         if gate.isInjecting && Thread.isMainThread == false {
             return Unmanaged.passUnretained(event)
         }

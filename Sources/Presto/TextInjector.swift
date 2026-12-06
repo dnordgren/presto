@@ -22,14 +22,22 @@ final class TextInjector {
         self.clipboard = clipboard
         self.gate = gate
         // One source for every synthetic event, instead of allocating one per key.
-        // UNVERIFIED on macOS.
         self.eventSource = CGEventSource(stateID: .hidSystemState)
     }
 
-    func perform(_ command: ExpansionCommand, pasteRestoreDelayMs: Int) {
+    @discardableResult
+    func perform(
+        _ command: ExpansionCommand,
+        pasteRestoreDelayMs: Int,
+        shouldAbort: () -> Bool = { false }
+    ) -> Bool {
         gate.begin()
-        releaseShiftIfHeld()
         usleep(TextInjector.settleDelayMicroseconds)
+        if shouldAbort() {
+            gate.end()
+            return false
+        }
+        releaseShiftIfHeld()
         repeatKey(MacKeyCode.backspace, times: command.backspaces)
         switch command.insertion {
         case .unicodeChunks(let chunks):
@@ -44,6 +52,7 @@ final class TextInjector {
         }
         repeatKey(MacKeyCode.leftArrow, times: command.cursorBackSteps)
         gate.end()
+        return true
     }
 
     func performUndo(_ command: UndoCommand) {
@@ -56,7 +65,7 @@ final class TextInjector {
     }
 
     /// `CGEventKeyboardSetUnicodeString` keeps at most 20 UTF-16 units. Triggers
-    /// longer than that are posted as several events. UNVERIFIED on macOS.
+    /// longer than that are posted as several events.
     private func typeText(_ text: String) {
         guard !text.isEmpty else { return }
         if let chunks = InjectionPlanner.chunks(of: text, limit: InjectionPlanner.unicodeChunkLimit) {
@@ -72,7 +81,7 @@ final class TextInjector {
         let snapshot = clipboard.snapshot()
         let postWrite = clipboard.writeString(text)
         // Cmd+V follows the key that produces "v" in the current layout. Keycode
-        // 0x09 is "v" only on QWERTY. UNVERIFIED on macOS (try Dvorak).
+        // 0x09 is "v" only on QWERTY.
         postKey(LayoutPasteKey.virtualKeyProducingV(), flags: .maskCommand)
         // The sleep stays on the injection queue, never the tap thread.
         // End the gate first so a slow target app does not cause us to drop the
@@ -145,7 +154,7 @@ final class TextInjector {
 }
 
 /// Virtual key that produces "v" on the current keyboard layout.
-/// UNVERIFIED on macOS. Falls back to the ANSI QWERTY "v" key (0x09).
+/// Falls back to the ANSI QWERTY "v" key (0x09).
 private enum LayoutPasteKey {
     static func virtualKeyProducingV() -> UInt16 {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {

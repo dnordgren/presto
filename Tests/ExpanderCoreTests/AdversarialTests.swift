@@ -241,6 +241,27 @@ final class AdversarialShellTests: XCTestCase {
         XCTAssertTrue(r.timedOut)
         XCTAssertLessThan(elapsed, 1.0, "timeout should return promptly even when sh has a child (took \(elapsed)s)")
     }
+    func testTimeoutKillsGrandchildProcessGroup() {
+        let r = runner.run(command: "sleep 30 & echo $!; wait", shell: "/bin/sh", timeoutMs: 250)
+        XCTAssertTrue(r.timedOut)
+        let pidStr = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let grandchild = pid_t(pidStr), grandchild > 0 else {
+            return XCTFail("expected grandchild pid in stdout, got '\(pidStr)'")
+        }
+        // Give the OS a brief moment to finish reaping after SIGTERM/SIGKILL.
+        var alive = true
+        for _ in 0..<20 {
+            if kill(grandchild, 0) != 0 && errno == ESRCH {
+                alive = false
+                break
+            }
+            usleep(25_000)
+        }
+        if alive {
+            kill(grandchild, SIGKILL)
+        }
+        XCTAssertFalse(alive, "grandchild pid \(grandchild) should be terminated on shell timeout")
+    }
     func testBackgroundedGrandchildDoesNotBlock() {
         let start = Date()
         let r = runner.run(command: "(sleep 3 &) ; echo hi", shell: "/bin/sh", timeoutMs: 2000)
