@@ -58,7 +58,9 @@ public enum InjectionPlanner {
         if text.isEmpty {
             return .unicodeChunks([])
         }
-        if text.contains("\n") || text.contains("\r") || text.utf16.count > threshold {
+        // Apple's grapheme breaker treats CRLF as one Character, so contains("\n")
+        // and contains("\r") miss it. isNewline is true for that grapheme on both.
+        if text.contains(where: \.isNewline) || text.utf16.count > threshold {
             return .clipboard
         }
         guard let chunks = chunks(of: text, limit: unicodeChunkLimit) else {
