@@ -1,21 +1,15 @@
 #if canImport(AppKit)
 import AppKit
 import ApplicationServices
-import ExpanderCore
+import Foundation
 import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
     private let log = Logger(subsystem: "com.dnordgren.presto", category: "app")
     private let launchedAt = Date()
-    private let injectQueue = DispatchQueue(label: "com.dnordgren.presto.inject")
-    private let gate = InjectionGate()
-    private let clipboard = ClipboardService()
-    private let shell = ProcessShellRunner()
-    private let store = ConfigStore()
+    private let engine = ExpansionEngine()
 
     private var configDirectory: URL!
-    private var session: ExpanderSession!
-    private var injector: TextInjector!
     private var monitor: InputMonitor!
     private var context: AppContextMonitor!
     private var status: StatusBarController!
@@ -28,50 +22,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
     private var tapRunning = false
     private var configError: String?
     private var matchCount = 0
+    private var skippedMatches = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log.info("Presto launching")
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        configDirectory = ConfigPaths.resolve(
+        let directory = ConfigPaths.resolve(
             arguments: CommandLine.arguments,
             environment: ProcessInfo.processInfo.environment,
             home: home
         )
-        StarterConfig.ensureConfigDirectory(configDirectory)
+        configDirectory = directory
+        StarterConfig.ensureConfigDirectory(directory)
 
-        let renderer = TemplateRenderer(clipboard: clipboard, shell: shell)
-        session = ExpanderSession(config: store.snapshot, renderer: renderer)
-        injector = TextInjector(clipboard: clipboard, gate: gate)
+        let engine = self.engine
+        engine.setStatusHandler { @Sendable [weak self] status in
+            Task { @MainActor in
+                self?.applyStatus(status)
+            }
+        }
+
         status = StatusBarController(delegate: self)
 
         context = AppContextMonitor()
-        context.onAppChange = { [weak self] bundleID in
-            self?.injectQueue.async {
-                self?.session.noteFrontApp(bundleID)
-            }
+        context.onAppChange = { [engine] bundleID in
+            engine.noteFrontApp(bundleID)
         }
-        context.onSecureInputChange = { [weak self] secure in
-            guard let self else { return }
-            self.secureInput = secure
-            self.injectQueue.async {
-                self.session.setCaptureSuppressed(secure)
+        context.onSecureInputChange = { @Sendable [weak self] secure in
+            Task { @MainActor in
+                self?.applySecureInput(secure)
             }
-            self.publishMenu()
         }
         context.start()
 
-        monitor = InputMonitor(gate: gate, queue: injectQueue) { [weak self] input in
-            self?.handle(input)
+        monitor = InputMonitor(gate: engine.gate) { [engine] input in
+            engine.enqueueInput(input)
         }
 
-        watcher = ConfigWatcher(directory: configDirectory)
-        watcher?.onChange = { [weak self] in
-            self?.reloadConfig()
+        watcher = ConfigWatcher(directory: directory)
+        watcher?.onChange = { @Sendable [engine] in
+            engine.reload(from: directory)
         }
         watcher?.start()
 
         beginPermissionFlow()
-        reloadConfig()
+        engine.reload(from: directory)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -88,15 +83,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
 
     func prestoTogglePause() {
         userPaused.toggle()
-        let paused = userPaused
-        injectQueue.async { [weak self] in
-            self?.session.setUserPaused(paused)
-        }
+        engine.setUserPaused(userPaused)
         publishMenu()
     }
 
     func prestoReloadConfig() {
-        reloadConfig()
+        engine.reload(from: configDirectory)
     }
 
     func prestoOpenConfigFolder() {
@@ -109,6 +101,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
         } catch {
             log.error("Launch at login failed: \(error.localizedDescription, privacy: .public)")
         }
+        publishMenu()
+    }
+
+    private func applyStatus(_ status: ExpansionStatus) {
+        matchCount = status.matchCount
+        configError = status.errorMessage
+        skippedMatches = status.skippedMatches
+        publishMenu()
+    }
+
+    private func applySecureInput(_ secure: Bool) {
+        secureInput = secure
+        engine.setCaptureSuppressed(secure)
         publishMenu()
     }
 
@@ -126,7 +131,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 2, repeating: 2)
         timer.setEventHandler { [weak self] in
-            self?.pollPermissions()
+            Task { @MainActor in
+                self?.pollPermissions()
+            }
         }
         timer.resume()
         permissionTimer = timer
@@ -158,53 +165,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
         return AXIsProcessTrustedWithOptions(options)
     }
 
-    private func reloadConfig() {
-        let directory = configDirectory!
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let result = ConfigLoader.load(from: directory)
-            self?.injectQueue.async {
-                guard let self else { return }
-                let outcome = self.store.apply(result)
-                if outcome.applied {
-                    self.session.replaceConfig(self.store.snapshot)
-                } else {
-                    self.log.error("Config reload rejected: \(outcome.errorMessage ?? "unknown", privacy: .public)")
-                }
-                let count = outcome.matchCount
-                let error = outcome.applied ? nil : outcome.errorMessage
-                DispatchQueue.main.async {
-                    self.matchCount = count
-                    self.configError = error
-                    self.publishMenu()
-                }
-            }
-        }
-    }
-
-    private func handle(_ input: KeyEventInput) {
-        if gate.isInjecting {
-            return
-        }
-        let action = session.handle(input)
-        let delay = sessionConfigDelay()
-        switch action {
-        case .none:
-            break
-        case .expand(let command):
-            for warning in command.warnings {
-                log.error("Expansion warning: \(warning, privacy: .public)")
-            }
-            injector.perform(command, pasteRestoreDelayMs: delay)
-            session.noteInjectionFinished(at: Date())
-        case .undo(let command):
-            injector.performUndo(command)
-        }
-    }
-
-    private func sessionConfigDelay() -> Int {
-        store.snapshot.settings.pasteRestoreDelayMs
-    }
-
     private func publishMenu() {
         let model = MenuModel(
             header: headerText(),
@@ -212,7 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
             userPaused: userPaused,
             configError: configError,
             launchAtLogin: StatusBarController.launchAtLoginEnabled(),
-            canTogglePause: tapRunning && !secureInput
+            canTogglePause: tapRunning && !secureInput,
+            skippedMatches: skippedMatches
         )
         status.apply(model)
     }

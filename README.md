@@ -59,7 +59,11 @@ swift build
 open dist/Presto.app
 ```
 
-`scripts/build-app.sh` runs `swift build -c release`, assembles `dist/Presto.app` with `LSUIElement = true` and bundle id `com.dnordgren.presto`, stamps `CFBundleShortVersionString` from the `VERSION` file, and ad-hoc signs it (`codesign --force --deep --sign -`). Grant permissions to that bundle, not to a raw `swift run` binary. Rebuilding changes the ad-hoc signature, and macOS will ask for the permissions again.
+`scripts/build-app.sh` runs `swift build -c release`, assembles `dist/Presto.app` with `LSUIElement = true` and bundle id `com.dnordgren.presto`, stamps `CFBundleShortVersionString` from the `VERSION` file, and signs it. The default is an ad-hoc signature (`codesign --force --deep --sign -`). Grant permissions to that bundle, not to a raw `swift run` binary. An ad-hoc signature changes every rebuild, so macOS drops Accessibility and Input Monitoring and asks again. Set `CODESIGN_IDENTITY` to an Apple Development certificate, or to a stable self-signed code-signing certificate, to keep those grants:
+
+```bash
+CODESIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./scripts/build-app.sh
+```
 
 A host-architecture build is the default. The release workflow passes `PRESTO_ARCHES=arm64,x86_64`, which builds each slice with `--triple` (`arm64-apple-macosx14.0` and `x86_64-apple-macosx14.0`) and combines them with `lipo`. The script exits if a requested architecture is missing from the binary. `PRESTO_SWIFT_VERBOSE=1` adds SwiftPM's `-v` log.
 
@@ -108,9 +112,15 @@ If that directory does not exist, the first launch creates it and writes the sam
 
 Copy `Samples/` over the config directory to start from the shipped triggers (`:sig`, `:dt`, `:date`, `teh`, `:mdlink`, `:uuid`, `:greet`, `:pick`).
 
-A YAML syntax error or a match with no trigger rejects the whole reload. The previous `MatchIndex` stays active and the menu shows a config error line. Saving a valid file again swaps it in. The watcher debounces 250 ms on top of the FSEvents latency, so a successful edit shows up within a second without restarting.
+A YAML syntax error, a match with no trigger, or a match with no `replace` and no other body rejects the whole reload. The previous `MatchIndex` stays active and the menu shows a config error line. Saving a valid file again swaps it in. The watcher debounces 250 ms on top of the FSEvents latency, so a successful edit shows up within a second without restarting.
 
-Shell variables run `shell -c` (default `/bin/sh`) for whatever command is in your YAML. Treat match files as code.
+Espanso matches that use `form`, `markdown`, `html`, or `image_path` and have no `replace` are skipped. The rest of the file still loads, and each skip is recorded as a warning (logged, and counted in the menu). That is what makes pointing `PRESTO_CONFIG` at an Espanso config directory usable. Real YAML syntax errors still reject the reload.
+
+Shell variables run `shell -c` (default `/bin/sh`) for whatever command is in your YAML. A `shell` value of `sh`, `bash`, `zsh`, or any other bare name is resolved to an absolute path (`/bin`, `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, then `PATH`) instead of being passed to `Process` as a relative path. A missing binary, a nonzero exit, and a timeout each produce a warning. The child `PATH` is prefixed with `/opt/homebrew/bin:/usr/local/bin` so a Finder-launched app can see Homebrew tools. Treat match files as code.
+
+`$|$` is recognized only in the replacement template. The same characters inside a variable value, including the clipboard, are inserted literally and do not move the cursor.
+
+If you keep typing while a slow shell expansion is still rendering, Presto does not inject. The trigger stays in the app and in the buffer, because the backspaces would otherwise delete the characters you typed during the wait. Modifier-only keys do not cancel an in-flight expansion.
 
 ## Release
 
@@ -163,7 +173,7 @@ Re-running a failed tag workflow from the Actions tab keeps the `push` event, so
 
 ## Acceptance checklist
 
-Verified on Linux with `swift test` (43 tests, Swift 6.4.3, x86_64):
+Verified on Linux with `swift test` (99 tests, Swift 6.4.3, x86_64), including the adversarial cases:
 
 - [x] YAML load of matches, `triggers` lists, `global_vars`, settings, nested files, and the shipped `Samples/` tree
 - [x] Invalid YAML does not replace the previous snapshot; a later valid load does
@@ -175,7 +185,7 @@ Verified on Linux with `swift test` (43 tests, Swift 6.4.3, x86_64):
 - [x] Echo, clipboard, random, local-over-global shadowing, and variable chaining
 - [x] Unreferenced shell variables are not executed
 - [x] Shell stdout, trailing-newline trim, custom `shell` path, and timeout (process group is killed)
-- [x] `$|$` grapheme cursor offset, including a marker introduced by a variable
+- [x] `$|$` grapheme cursor offset from the template only; a `$|$` inside a variable value stays literal
 - [x] Unicode injection chunking at 20 UTF-16 units, newline/threshold clipboard choice
 - [x] Undo-on-backspace math, the 2 second window, and suppression for pause, secure input, disabled apps, cursor markers, and an intervening key
 - [x] Buffer resets for command/control, navigation key codes, mouse down, and app switch
@@ -203,12 +213,15 @@ Names follow the product rename: package and executable `Presto`, bundle `Presto
 - **Word matches** delete the trigger and the terminator, insert the replacement, then retype the terminator. Backspace count includes that terminator. If `$|$` sits inside the replacement, the left-arrow count includes one extra step so the cursor still lands in the replacement rather than on the terminator.
 - **Undo window** is 2 seconds from the moment injection finishes, and only if Backspace is the next editing key. The tap is listen-only, so the user’s Backspace is already delivered. Undo sends the remaining backspaces and retypes the original trigger. Undo is skipped when `$|$` moved the cursor or the replacement is empty. A held Shift key does not cancel the window.
 - **Return** inserts CR on macOS, so CR is a default word separator along with LF.
-- **All-caps** means every cased character is uppercase and the trigger length is at least 2. A leading symbol (`:SIG`) still counts as all-caps. `:Sig` does not, because the first character is not uppercase and the trigger is mixed.
+- **All-caps** means every cased character is uppercase and the trigger length is at least 2. A leading symbol (`:SIG`) still counts as all-caps. `:Sig` capitalizes, because case is taken from the first letter rather than the first character. A single uppercase letter (`T`) capitalizes; it is not all-caps.
+- **Shorter prefix:** a trigger fires as soon as it matches, same as Espanso. `:d` expands before `:date` can be typed when both rules exist. The longest match still wins when both are fully present (`xab` beats `ab`). A replacement that ends in its own trigger can match again on a later keystroke; injected text is not fed back through the tap, so it does not loop by itself.
+- **Slow shell:** rendering runs on the injection queue. If another key, click, or app switch arrives before injection, the expansion is dropped and the typed trigger is left in place.
 - **Tie break:** the longest trigger wins. Equal length prefers the non-word rule.
 - **Unknown `{{name}}`** is left in the output. An unknown variable type becomes empty and records a warning. Only variables reachable from the template are evaluated, in declaration order. Later match files override a `global_vars` name; paths are sorted.
-- **Case** is applied after substitution and before `$|$` is stripped, so the cursor count sees the cased text.
+- **Case** is applied after substitution and before `$|$` is stripped, so the cursor count sees the cased text. The marker is taken from the template only; it is swapped for U+E000 before variables are filled in, so a value that contains `$|$` is not a cursor.
+- **Undo of a long trigger** is typed in chunks of at most 20 UTF-16 units, the same limit as a normal Unicode injection. `CGEventKeyboardSetUnicodeString` truncates a longer string.
 - **Clipboard path** when the replacement contains a newline or CR, its UTF-16 length is greater than `clipboard_threshold`, or a single grapheme is longer than 20 UTF-16 units. Length equal to the threshold stays on the Unicode path. Chunks never split a grapheme.
-- **Shell** stdout is capped at 1 MiB. Timeout signals the child’s process group (the shell is the leader under `Process`) so grandchildren such as `sleep` do not keep the pipe open. `trim` defaults to true and removes only trailing CR/LF.
+- **Shell** stdout is capped at 1 MiB and the rest is discarded so a long command can exit. A background grandchild inherits Foundation's task socket, so `terminationHandler` and `isRunning` stay stale until that grandchild exits; exit is detected with `waitpid(WNOHANG)` instead, and the read ends are closed after a short drain. Timeout signals the process group when the shell is the leader (swift-corelibs `Process` sets `POSIX_SPAWN_SETPGROUP`) and, on Linux, children listed in `/proc/<pid>/task/<pid>/children`. Whether Apple's `Process` puts the shell in its own group still needs a check on macOS. `trim` defaults to true and removes trailing newlines, including a CRLF grapheme. A bare shell name such as `bash` is resolved to an absolute path. Nonzero exits and launch failures are warnings. The child PATH starts with `/opt/homebrew/bin:/usr/local/bin`.
 - **Secure input** and user pause drop keystrokes instead of recording them. Secure input is read from `IsSecureEventInputEnabled` when the menu opens and on a 5 second timer. App switches use `NSWorkspace` notifications only.
 - **Listen-only tap.** The spec requires `.listenOnly`, so the trigger character cannot be swallowed. Injection waits 8 ms, then posts backspaces 2 ms apart, so the target app has usually inserted the key first. A fast app can still win that race. Injected events are tagged and ignored. The injection flag suppresses re-entrant deliveries on the posting thread.
 - **Paste restore** sleeps on the injection queue (not the tap thread), at most 60 seconds, and restores the previous pasteboard only when `changeCount` is unchanged.

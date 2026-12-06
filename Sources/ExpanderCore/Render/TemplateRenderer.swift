@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Substitution: Equatable {
+public struct Substitution: Equatable, Sendable {
     public var text: String
     public var warnings: [String]
 
@@ -10,7 +10,7 @@ public struct Substitution: Equatable {
     }
 }
 
-public struct RenderedTemplate: Equatable {
+public struct RenderedTemplate: Equatable, Sendable {
     public var text: String
     public var cursorBackSteps: Int
     public var warnings: [String]
@@ -72,7 +72,9 @@ public struct TemplateRenderer {
         return Substitution(text: replaceTokens(in: template, values: values), warnings: warnings)
     }
 
-    /// Substitutes variables, applies case propagation, then strips the first `$|$`.
+    /// Substitutes variables, applies case propagation, then strips the first `$|$`
+    /// that was written in the template. A `$|$` that arrives inside a variable
+    /// value is ordinary text.
     public func render(
         template: String,
         locals: [VariableDefinition],
@@ -81,7 +83,7 @@ public struct TemplateRenderer {
         caseStyle: CaseStyle = .asDefined
     ) -> RenderedTemplate {
         let substituted = substitute(
-            template: template,
+            template: CursorMarker.protect(template),
             locals: locals,
             globals: globals,
             timeoutMs: timeoutMs
@@ -176,8 +178,16 @@ public struct TemplateRenderer {
             let shellPath = params.shell.flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/sh"
             let result = shell.run(command: command, shell: shellPath, timeoutMs: timeoutMs)
             let stdout = (params.trim ?? true) ? trimTrailingNewlines(result.stdout) : result.stdout
-            let warning = result.timedOut ? "shell variable '\(definition.name)' timed out" : nil
-            return (stdout, warning)
+            if result.timedOut {
+                return (stdout, "shell variable '\(definition.name)' timed out")
+            }
+            if result.terminationStatus == -1 {
+                return (stdout, "shell variable '\(definition.name)' failed to launch")
+            }
+            if result.terminationStatus != 0 {
+                return (stdout, "shell variable '\(definition.name)' exited with status \(result.terminationStatus)")
+            }
+            return (stdout, nil)
         default:
             return ("", "unknown variable type '\(definition.type)' for '\(definition.name)'")
         }

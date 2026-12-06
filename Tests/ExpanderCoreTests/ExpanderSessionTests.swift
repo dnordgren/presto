@@ -206,6 +206,66 @@ final class ExpanderSessionTests: XCTestCase {
         XCTAssertEqual(command.renderedText, "abc")
     }
 
+    func testRollbackRestoresTheTypedTriggerWhenInjectionDoesNotHappen() {
+        let session = makeSession(rules: [rule("teh", "the", word: true)])
+        guard case .expand = type(session, " teh ", at: t0) else {
+            return XCTFail("expected expansion")
+        }
+        XCTAssertEqual(session.bufferContent, " the ")
+        session.rollbackUninjectedExpansion()
+        XCTAssertEqual(session.bufferContent, " teh ")
+        session.rollbackUninjectedExpansion()
+        XCTAssertEqual(session.bufferContent, " teh ")
+    }
+
+    func testNoteInjectionFinishedDropsTheRollbackSnapshot() {
+        let session = makeSession(rules: [rule(":a", "abc")])
+        guard case .expand = type(session, "qq:a", at: t0) else {
+            return XCTFail("expected expansion")
+        }
+        session.noteInjectionFinished(at: t0)
+        session.rollbackUninjectedExpansion()
+        XCTAssertEqual(session.bufferContent, "qqabc")
+    }
+
+    func testKeyArrivingDuringShellRenderLeavesTheTriggerInPlace() {
+        let clock = KeystrokeSequencer()
+        let shell = InterruptShell(clock: clock)
+        let session = makeSession(
+            rules: [
+                rule(":id", "{{o}}", vars: [
+                    VariableDefinition(name: "o", type: "shell", params: VariableParams(cmd: "echo x")),
+                ]),
+            ],
+            shell: shell,
+            sequencer: clock
+        )
+        _ = type(session, ":i", at: t0)
+        let sequence = clock.bump()
+        let action = session.handle(
+            KeyEventInput(keyCode: 0, unicode: "d", commandHeld: false, controlHeld: false, mouseDown: false, now: t0),
+            sequence: sequence
+        )
+        XCTAssertEqual(action, .none)
+        XCTAssertEqual(session.bufferContent, ":id")
+        XCTAssertEqual(shell.runs, 1)
+    }
+
+    func testExpansionStillCommitsWhenNothingArrivesDuringRender() {
+        let clock = KeystrokeSequencer()
+        let session = makeSession(rules: [rule(":id", "ok")], sequencer: clock)
+        _ = type(session, ":i", at: t0)
+        let sequence = clock.bump()
+        let action = session.handle(
+            KeyEventInput(keyCode: 0, unicode: "d", commandHeld: false, controlHeld: false, mouseDown: false, now: t0),
+            sequence: sequence
+        )
+        guard case .expand(let command) = action else {
+            return XCTFail("expected expansion, got \(action)")
+        }
+        XCTAssertEqual(command.renderedText, "ok")
+    }
+
     func testNavigationKeysAreResets() {
         for keyCode in [
             MacKeyCode.forwardDelete,
@@ -223,6 +283,17 @@ final class ExpanderSessionTests: XCTestCase {
         }
         XCTAssertFalse(MacKeyCode.isNavigation(MacKeyCode.backspace))
         XCTAssertFalse(MacKeyCode.isNavigation(0))
+    }
+
+    private final class InterruptShell: ShellRunning {
+        let clock: KeystrokeSequencer
+        var runs = 0
+        init(clock: KeystrokeSequencer) { self.clock = clock }
+        func run(command: String, shell: String, timeoutMs: Int) -> ShellResult {
+            runs += 1
+            clock.bump()
+            return ShellResult(stdout: "nope\n", timedOut: false, terminationStatus: 0)
+        }
     }
 
     private func backspace(at date: Date) -> KeyEventInput {

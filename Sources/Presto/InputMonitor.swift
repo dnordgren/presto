@@ -9,16 +9,14 @@ import os
 /// Unicode string, then hops to `com.dnordgren.presto.inject`.
 final class InputMonitor {
     private let gate: InjectionGate
-    private let queue: DispatchQueue
     private let onEvent: (KeyEventInput) -> Void
     private let log = Logger(subsystem: "com.dnordgren.presto", category: "tap")
     private var machPort: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var running = false
 
-    init(gate: InjectionGate, queue: DispatchQueue, onEvent: @escaping (KeyEventInput) -> Void) {
+    init(gate: InjectionGate, onEvent: @escaping (KeyEventInput) -> Void) {
         self.gate = gate
-        self.queue = queue
         self.onEvent = onEvent
     }
 
@@ -84,18 +82,18 @@ final class InputMonitor {
         if event.getIntegerValueField(.eventSourceUserData) == SyntheticEventTag.value {
             return Unmanaged.passUnretained(event)
         }
-        // Synchronous re-entry from CGEvent.post on this process. Real user keys that
-        // arrive on the run loop while a burst is in flight are still enqueued; the
-        // injection queue is serial, so they run after the burst.
+        // The tap is installed on the main run loop, so this does not see ordinary
+        // user keys. It only drops a re-entrant delivery if `CGEvent.post` invokes
+        // the callback off the main thread while a burst is in flight. Self-loop
+        // prevention for events posted on the main thread is the tag check above.
+        // UNVERIFIED on macOS: confirm a replacement that contains its own trigger
+        // expands once and that this branch is not required for that.
         if gate.isInjecting && Thread.isMainThread == false {
             return Unmanaged.passUnretained(event)
         }
 
         let input = decode(type: type, event: event)
-        let deliver = onEvent
-        queue.async {
-            deliver(input)
-        }
+        onEvent(input)
         return Unmanaged.passUnretained(event)
     }
 
@@ -130,13 +128,15 @@ final class InputMonitor {
     }
 
     private func eventMask() -> CGEventMask {
+        // `.tapDisabledByTimeout` and `.tapDisabledByUserInput` are delivered even
+        // when they are absent from the mask. Their raw values are 0xFFFFFFFE and
+        // 0xFFFFFFFF, so folding them into the bit mask is not a meaningful bit.
+        // `handleTap` still re-enables the tap when those types arrive.
         let types: [CGEventType] = [
             .keyDown,
             .leftMouseDown,
             .rightMouseDown,
             .otherMouseDown,
-            .tapDisabledByTimeout,
-            .tapDisabledByUserInput,
         ]
         return types.reduce(CGEventMask(0)) { mask, type in
             mask | (CGEventMask(1) << type.rawValue)

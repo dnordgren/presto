@@ -23,7 +23,7 @@ final class CasePropagatorTests: XCTestCase {
     }
 
     func testSymbolsDoNotCountAsLetters() {
-        XCTAssertEqual(CasePropagator.style(of: ":Sig"), .asDefined)
+        XCTAssertEqual(CasePropagator.style(of: ":Sig"), .capitalizeFirst)
         XCTAssertEqual(CasePropagator.style(of: ":SIG"), .uppercase)
         XCTAssertEqual(CasePropagator.style(of: "123"), .asDefined)
         XCTAssertEqual(CasePropagator.style(of: "A1"), .uppercase)

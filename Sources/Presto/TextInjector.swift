@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import Carbon
 import CoreGraphics
 import Darwin
 import ExpanderCore
@@ -14,11 +15,15 @@ final class TextInjector {
 
     private let clipboard: ClipboardService
     private let gate: InjectionGate
+    private let eventSource: CGEventSource?
     private let log = Logger(subsystem: "com.dnordgren.presto", category: "inject")
 
     init(clipboard: ClipboardService, gate: InjectionGate) {
         self.clipboard = clipboard
         self.gate = gate
+        // One source for every synthetic event, instead of allocating one per key.
+        // UNVERIFIED on macOS.
+        self.eventSource = CGEventSource(stateID: .hidSystemState)
     }
 
     func perform(_ command: ExpansionCommand, pasteRestoreDelayMs: Int) {
@@ -46,14 +51,29 @@ final class TextInjector {
         releaseShiftIfHeld()
         usleep(TextInjector.settleDelayMicroseconds)
         repeatKey(MacKeyCode.backspace, times: command.additionalBackspaces)
-        postUnicode(command.restoreText)
+        typeText(command.restoreText)
         gate.end()
+    }
+
+    /// `CGEventKeyboardSetUnicodeString` keeps at most 20 UTF-16 units. Triggers
+    /// longer than that are posted as several events. UNVERIFIED on macOS.
+    private func typeText(_ text: String) {
+        guard !text.isEmpty else { return }
+        if let chunks = InjectionPlanner.chunks(of: text, limit: InjectionPlanner.unicodeChunkLimit) {
+            for chunk in chunks where !chunk.isEmpty {
+                postUnicode(chunk)
+            }
+        } else {
+            postUnicode(text)
+        }
     }
 
     private func pasteViaClipboard(_ text: String, restoreDelayMs: Int) {
         let snapshot = clipboard.snapshot()
         let postWrite = clipboard.writeString(text)
-        postKey(MacKeyCode.letterV, flags: .maskCommand)
+        // Cmd+V follows the key that produces "v" in the current layout. Keycode
+        // 0x09 is "v" only on QWERTY. UNVERIFIED on macOS (try Dvorak).
+        postKey(LayoutPasteKey.virtualKeyProducingV(), flags: .maskCommand)
         // The sleep stays on the injection queue, never the tap thread.
         // End the gate first so a slow target app does not cause us to drop the
         // user's next real keystrokes for the whole restore delay. The restore
@@ -104,9 +124,8 @@ final class TextInjector {
     }
 
     private func postKeyboard(keyCode: UInt16, keyDown: Bool, flags: CGEventFlags, unicode: String?) {
-        let source = CGEventSource(stateID: .hidSystemState)
         guard let event = CGEvent(
-            keyboardEventSource: source,
+            keyboardEventSource: eventSource,
             virtualKey: CGKeyCode(keyCode),
             keyDown: keyDown
         ) else {
@@ -122,6 +141,53 @@ final class TextInjector {
         }
         event.setIntegerValueField(.eventSourceUserData, value: SyntheticEventTag.value)
         event.post(tap: .cghidEventTap)
+    }
+}
+
+/// Virtual key that produces "v" on the current keyboard layout.
+/// UNVERIFIED on macOS. Falls back to the ANSI QWERTY "v" key (0x09).
+private enum LayoutPasteKey {
+    static func virtualKeyProducingV() -> UInt16 {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
+            return MacKeyCode.letterV
+        }
+        // Newer SDKs import this CFString constant as Unmanaged<CFString>, same as
+        // kAXTrustedCheckOptionPrompt.
+        let layoutKey = kTISPropertyUnicodeKeyLayoutData.takeUnretainedValue()
+        guard let raw = TISGetInputSourceProperty(source, layoutKey) else {
+            return MacKeyCode.letterV
+        }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+        guard let bytes = CFDataGetBytePtr(data) else {
+            return MacKeyCode.letterV
+        }
+        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+        var deadKeyState: UInt32 = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        var length: UniCharCount = 0
+        let keyboardType = UInt32(LMGetKbdType())
+        for code in UInt16(0)..<128 {
+            deadKeyState = 0
+            let status = UCKeyTranslate(
+                layout,
+                code,
+                UInt16(kUCKeyActionDisplay),
+                0,
+                keyboardType,
+                OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                &deadKeyState,
+                UniCharCount(chars.count),
+                &length,
+                &chars
+            )
+            if status == noErr, length > 0 {
+                let produced = String(utf16CodeUnits: chars, count: Int(length)).lowercased()
+                if produced == "v" {
+                    return code
+                }
+            }
+        }
+        return MacKeyCode.letterV
     }
 }
 #endif

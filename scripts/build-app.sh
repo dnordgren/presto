@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package Presto as a menu-bar .app and ad-hoc sign it so TCC can bind to the bundle.
+# Package Presto as a menu-bar .app and sign it so TCC can bind to the bundle.
 #
 # Host build (local development):
 #   ./scripts/build-app.sh
@@ -11,6 +11,17 @@
 # CFBundleShortVersionString and CFBundleVersion are both stamped from it.
 # The macOS deployment target in the per-arch triples below is 14.0, matching
 # Package.swift and LSMinimumSystemVersion.
+#
+# CODESIGN_IDENTITY selects the signing identity. The default is ad-hoc ("-").
+# An ad-hoc signature is different after every rebuild, so macOS drops the
+# Accessibility and Input Monitoring grants and asks for them again. Point this
+# at an Apple Development certificate, or at a stable self-signed certificate,
+# to keep those grants across rebuilds:
+#
+#   CODESIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./scripts/build-app.sh
+#
+# Create a stable self-signed identity once with Keychain Access (Certificate
+# Assistant → Create a Certificate, type Code Signing) and pass that name.
 set -euo pipefail
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -223,8 +234,14 @@ if [[ "$STAMPED" != "$VERSION" ]]; then
   exit 1
 fi
 
-echo "== codesign (ad-hoc) =="
-codesign --force --deep --sign - "$APP"
+# Ad-hoc ("-") is the fallback. A stable identity keeps TCC grants. See the header.
+IDENTITY="${CODESIGN_IDENTITY:--}"
+if [[ "$IDENTITY" == "-" ]]; then
+  echo "codesign: ad-hoc identity. Accessibility and Input Monitoring grants will not survive the next rebuild." >&2
+  echo "Set CODESIGN_IDENTITY to a stable certificate to keep them. See the comment at the top of this script." >&2
+fi
+echo "== codesign (${IDENTITY}) =="
+codesign --force --deep --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=4 "$APP"
 codesign -dv --verbose=4 "$APP"
 
@@ -234,4 +251,4 @@ if ! spctl --assess --verbose=4 --type execute "$APP"; then
   echo "An ad-hoc, unnotarized build is expected to fail this check. The .app is still produced." >&2
 fi
 
-echo "Built $APP (version ${VERSION})"
+echo "Built $APP (version ${VERSION}, codesign identity: ${IDENTITY})"

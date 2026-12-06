@@ -111,6 +111,24 @@ final class ConfigLoaderTests: XCTestCase {
         XCTAssertNil(store.lastError)
     }
 
+    func testUnsupportedEspansoMatchIsSkippedWithAWarning() throws {
+        let dir = TempDirectory()
+        dir.write(
+            "match/base.yml",
+            """
+            matches:
+              - trigger: ":ok"
+                replace: "fine"
+              - trigger: ":form"
+                form: "Hi [[name]]"
+            """
+        )
+        let loaded = try ConfigLoader.load(from: dir.url).get()
+        XCTAssertEqual(loaded.matchCount, 1)
+        XCTAssertEqual(loaded.warnings.count, 1)
+        XCTAssertTrue(loaded.warnings[0].contains(":form"))
+    }
+
     func testMissingTriggerFailsTheLoad() {
         let dir = TempDirectory()
         dir.write(

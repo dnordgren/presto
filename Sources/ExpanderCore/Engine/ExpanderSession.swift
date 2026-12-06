@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ExpansionCommand: Equatable {
+public struct ExpansionCommand: Equatable, Sendable {
     public var backspaces: Int
     public var insertion: InjectionMethod
     public var renderedText: String
@@ -28,7 +28,7 @@ public struct ExpansionCommand: Equatable {
     }
 }
 
-public struct UndoCommand: Equatable {
+public struct UndoCommand: Equatable, Sendable {
     /// Backspaces still to send. The user's own Backspace already deleted one grapheme
     /// because the event tap is listen-only and cannot swallow it.
     public var additionalBackspaces: Int
@@ -40,7 +40,7 @@ public struct UndoCommand: Equatable {
     }
 }
 
-public enum SessionAction: Equatable {
+public enum SessionAction: Equatable, Sendable {
     case none
     case expand(ExpansionCommand)
     case undo(UndoCommand)
@@ -63,6 +63,9 @@ public final class ExpanderSession {
     private var buffer: RollingBuffer
     private var lastExpansion: LastExpansion?
     private let undoWindow: TimeInterval
+    private let keystrokeSequencer: KeystrokeSequencer?
+    /// Buffer contents from before the expansion most recently committed and not yet injected.
+    private var uninjectedSnapshot: String?
 
     public private(set) var userPaused: Bool = false
     public private(set) var captureSuppressed: Bool = false
@@ -72,12 +75,14 @@ public final class ExpanderSession {
         config: LoadedConfig,
         renderer: TemplateRenderer,
         undoWindow: TimeInterval = ExpanderSession.defaultUndoWindow,
-        bufferCapacity: Int = RollingBuffer.defaultCapacity
+        bufferCapacity: Int = RollingBuffer.defaultCapacity,
+        keystrokeSequencer: KeystrokeSequencer? = nil
     ) {
         self.config = config
         self.renderer = renderer
         self.undoWindow = undoWindow
         self.buffer = RollingBuffer(capacity: bufferCapacity)
+        self.keystrokeSequencer = keystrokeSequencer
     }
 
     public var bufferContent: String { buffer.content }
@@ -113,10 +118,23 @@ public final class ExpanderSession {
     /// Call when injection of an expansion finishes so the undo window starts from the
     /// moment the replacement is on screen, not from the key that triggered it.
     public func noteInjectionFinished(at date: Date) {
+        uninjectedSnapshot = nil
         lastExpansion?.timestamp = date
     }
 
-    public func handle(_ event: KeyEventInput) -> SessionAction {
+    /// Drop an expansion that was committed but not injected, restoring the buffer
+    /// to the text the user had actually typed. Used when keystrokes arrive while a
+    /// slow shell variable is rendering.
+    public func rollbackUninjectedExpansion() {
+        guard let snapshot = uninjectedSnapshot else { return }
+        buffer.clear()
+        buffer.append(contentsOf: snapshot)
+        lastExpansion = nil
+        uninjectedSnapshot = nil
+    }
+
+    public func handle(_ event: KeyEventInput, sequence: UInt64? = nil) -> SessionAction {
+        uninjectedSnapshot = nil
         if shouldIgnoreInput {
             if isReset(event) {
                 buffer.clear()
@@ -143,7 +161,7 @@ public final class ExpanderSession {
         for character in event.unicode {
             buffer.append(character)
         }
-        return attemptMatch(at: event.now)
+        return attemptMatch(at: event.now, sequence: sequence)
     }
 
     private var shouldIgnoreInput: Bool {
@@ -183,7 +201,7 @@ public final class ExpanderSession {
         return .none
     }
 
-    private func attemptMatch(at now: Date) -> SessionAction {
+    private func attemptMatch(at now: Date, sequence: UInt64?) -> SessionAction {
         guard let hit = config.index.match(in: buffer, separators: config.settings.wordSeparators) else {
             return .none
         }
@@ -194,6 +212,13 @@ public final class ExpanderSession {
             timeoutMs: config.settings.shellTimeoutMs,
             caseStyle: hit.caseStyle
         )
+        // Keys that arrived while a shell variable was running are already in the
+        // target app. Leave the trigger in the buffer so those queued events append
+        // to it instead of backspacing the user's new text.
+        if expansionIsStale(sequence) {
+            return .none
+        }
+        let snapshot = buffer.content
         let separatorCount = hit.preservedSeparator == nil ? 0 : 1
         buffer.removeLast(hit.typedTrigger.count + separatorCount)
 
@@ -212,6 +237,7 @@ public final class ExpanderSession {
             cursor += 1
         }
 
+        uninjectedSnapshot = snapshot
         let recordUndo = config.settings.undoBackspace && markerSteps == 0 && !rendered.text.isEmpty
         if recordUndo {
             lastExpansion = LastExpansion(
@@ -238,5 +264,10 @@ public final class ExpanderSession {
                 warnings: rendered.warnings
             )
         )
+    }
+
+    private func expansionIsStale(_ sequence: UInt64?) -> Bool {
+        guard let sequence, let keystrokeSequencer else { return false }
+        return keystrokeSequencer.current() != sequence
     }
 }

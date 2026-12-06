@@ -19,20 +19,30 @@ public final class StaticClipboard: ClipboardReading {
 
 public enum CursorMarker {
     public static let token = "$|$"
+    /// Private-use stand-in for a `$|$` that appears in the template itself.
+    /// Case conversion does not change it, and variable values are never rewritten
+    /// to it, so a clipboard string that contains `$|$` stays literal.
+    static let sentinel = "\u{E000}"
 
-    /// Removes the first `$|$` and reports how many grapheme clusters follow it.
+    static func protect(_ template: String) -> String {
+        template.replacingOccurrences(of: token, with: sentinel)
+    }
+
+    /// Removes the first template cursor sentinel and reports how many grapheme
+    /// clusters follow it. Later sentinels are restored to the literal `$|$`.
     public static func extract(_ text: String) -> (text: String, backSteps: Int) {
-        guard let range = text.range(of: token) else {
+        guard let range = text.range(of: sentinel) else {
             return (text, 0)
         }
-        let after = text[range.upperBound...]
+        let after = text[range.upperBound...].replacingOccurrences(of: sentinel, with: token)
         var stripped = text
         stripped.removeSubrange(range)
-        return (stripped, after.count)
+        let restored = stripped.replacingOccurrences(of: sentinel, with: token)
+        return (restored, after.count)
     }
 }
 
-public enum InjectionMethod: Equatable {
+public enum InjectionMethod: Equatable, Sendable {
     /// Each string is at most 20 UTF-16 code units, so `CGEventKeyboardSetUnicodeString` will not truncate it.
     case unicodeChunks([String])
     case clipboard
@@ -57,7 +67,7 @@ public enum InjectionPlanner {
         return .unicodeChunks(chunks)
     }
 
-    static func chunks(of text: String, limit: Int) -> [String]? {
+    public static func chunks(of text: String, limit: Int) -> [String]? {
         var pieces: [String] = []
         var current = ""
         var units = 0

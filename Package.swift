@@ -24,6 +24,10 @@ let package = Package(
             name: "Presto",
             dependencies: ["ExpanderCore"]
         ),
+        .executableTarget(
+            name: "soak",
+            dependencies: ["ExpanderCore"]
+        ),
         .testTarget(
             name: "ExpanderCoreTests",
             dependencies: ["ExpanderCore"]

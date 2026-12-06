@@ -65,7 +65,8 @@ func makeSession(
     globals: [VariableDefinition] = [],
     clipboard: String = "",
     shell: ShellRunning = StubShell(),
-    capacity: Int = RollingBuffer.defaultCapacity
+    capacity: Int = RollingBuffer.defaultCapacity,
+    sequencer: KeystrokeSequencer? = nil
 ) -> ExpanderSession {
     let config = LoadedConfig(
         settings: settings,
@@ -75,7 +76,8 @@ func makeSession(
     return ExpanderSession(
         config: config,
         renderer: makeRenderer(clipboard: clipboard, shell: shell),
-        bufferCapacity: capacity
+        bufferCapacity: capacity,
+        keystrokeSequencer: sequencer
     )
 }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ReloadOutcome: Equatable {
+public struct ReloadOutcome: Equatable, Sendable {
     public var applied: Bool
     public var matchCount: Int
     public var errorMessage: String?

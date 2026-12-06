@@ -44,7 +44,7 @@ public enum MacKeyCode {
     }
 }
 
-public struct KeyEventInput: Equatable {
+public struct KeyEventInput: Equatable, Sendable {
     public var keyCode: UInt16
     public var unicode: String
     public var commandHeld: Bool
