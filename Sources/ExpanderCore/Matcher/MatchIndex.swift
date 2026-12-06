@@ -1,6 +1,6 @@
 import Foundation
 
-public struct MatchHit: Equatable {
+public struct MatchHit: Equatable, Sendable {
     public var rule: MatchRule
     public var typedTrigger: String
     public var preservedSeparator: Character?
@@ -21,7 +21,7 @@ public struct MatchHit: Equatable {
 
 /// Length-bucketed matcher. A keystroke walks triggers from longest to shortest
 /// and compares characters in the ring buffer in place.
-public struct MatchIndex: Equatable {
+public struct MatchIndex: Equatable, Sendable {
     public let rules: [MatchRule]
     private let buckets: [Int: [Int]]
     public let maxTriggerLength: Int

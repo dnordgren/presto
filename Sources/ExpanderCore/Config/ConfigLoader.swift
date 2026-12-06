@@ -1,7 +1,7 @@
 import Foundation
 import Yams
 
-public struct ConfigLoadError: Error, Equatable, CustomStringConvertible {
+public struct ConfigLoadError: Error, Equatable, Sendable, CustomStringConvertible {
     public var message: String
 
     public init(message: String) {
@@ -37,6 +37,7 @@ public enum ConfigLoader {
 
         var globalVars: [VariableDefinition] = []
         var rules: [MatchRule] = []
+        var warnings: [String] = []
         let decoder = YAMLDecoder()
 
         for file in files {
@@ -46,17 +47,26 @@ public enum ConfigLoader {
                 globalVars.append(contentsOf: vars)
             }
             for match in document.matches ?? [] {
+                let path = displayPath(file, root: directory)
+                if match.replace == nil, match.hasUnsupportedBody {
+                    let name = match.allTriggers.first ?? "(no trigger)"
+                    warnings.append(
+                        "\(path): skipped unsupported match '\(name)' (form/markdown/html/image_path without replace)"
+                    )
+                    continue
+                }
                 let triggers = match.allTriggers
                 if triggers.isEmpty {
-                    throw ConfigLoadError(
-                        message: "\(displayPath(file, root: directory)): match is missing trigger"
-                    )
+                    throw ConfigLoadError(message: "\(path): match is missing trigger")
+                }
+                guard let replace = match.replace else {
+                    throw ConfigLoadError(message: "\(path): match '\(triggers[0])' is missing replace")
                 }
                 for trigger in triggers {
                     rules.append(
                         MatchRule(
                             trigger: trigger,
-                            replace: match.replace,
+                            replace: replace,
                             word: match.word ?? false,
                             propagateCase: match.propagateCase ?? false,
                             vars: match.vars ?? []
@@ -69,7 +79,8 @@ public enum ConfigLoader {
         return LoadedConfig(
             settings: settings,
             globalVars: mergeVariables(globalVars),
-            index: MatchIndex(rules: rules)
+            index: MatchIndex(rules: rules),
+            warnings: warnings
         )
     }
 

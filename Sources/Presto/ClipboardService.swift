@@ -27,10 +27,17 @@ final class ClipboardService: ClipboardReading {
     }
 
     /// Clears the pasteboard, writes `text` as a string, and returns the change count after the write.
+    /// Transient and concealed markers ask clipboard managers not to record the expansion.
+    /// UNVERIFIED on macOS.
     @discardableResult
     func writeString(_ text: String) -> Int {
+        let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
         pasteboard.clearContents()
+        pasteboard.declareTypes([.string, transient, concealed], owner: nil)
         pasteboard.setString(text, forType: .string)
+        pasteboard.setString("", forType: transient)
+        pasteboard.setString("", forType: concealed)
         return pasteboard.changeCount
     }
 

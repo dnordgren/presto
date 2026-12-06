@@ -1,9 +1,9 @@
 import Foundation
 
-public enum CaseStyle: Equatable {
+public enum CaseStyle: Equatable, Sendable {
     /// Trigger had no leading capital. Keep the replacement as written.
     case asDefined
-    /// First character of the typed trigger is uppercase, and the trigger is not all-caps.
+    /// First cased character of the typed trigger is uppercase, and the trigger is not all-caps.
     case capitalizeFirst
     /// Every cased character is uppercase and the trigger is at least 2 characters.
     case uppercase
@@ -26,7 +26,9 @@ public enum CasePropagator {
         if hasUpper && !hasLower && trigger.count >= 2 {
             return .uppercase
         }
-        if let first = trigger.first, first.isUppercase {
+        // Espanso reads case from the first letter, so ":Sig" capitalizes even though
+        // the trigger begins with punctuation.
+        if let firstCased = trigger.first(where: { $0.isUppercase || $0.isLowercase }), firstCased.isUppercase {
             return .capitalizeFirst
         }
         return .asDefined

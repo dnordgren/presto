@@ -2,7 +2,7 @@ import Foundation
 
 /// Fixed-capacity ring of recently typed grapheme clusters.
 /// The storage array is allocated once. Appends after that do not grow the heap.
-public struct RollingBuffer: Equatable {
+public struct RollingBuffer: Equatable, Sendable {
     public static let defaultCapacity = 128
 
     public let capacity: Int
@@ -30,6 +30,16 @@ public struct RollingBuffer: Equatable {
     }
 
     public mutating func append(_ character: Character) {
+        if count > 0, Self.isCombiningMark(character) {
+            let previous = self.character(at: count - 1)
+            var combined = String(previous)
+            combined.unicodeScalars.append(contentsOf: character.unicodeScalars)
+            if combined.count == 1, let merged = combined.first {
+                let index = (start + count - 1) % capacity
+                slots[index] = merged
+                return
+            }
+        }
         if count == capacity {
             start = (start + 1) % capacity
             count -= 1
@@ -60,6 +70,16 @@ public struct RollingBuffer: Equatable {
     public mutating func clear() {
         start = 0
         count = 0
+    }
+
+    /// A combining mark typed as its own event (dead key delivered separately)
+    /// belongs to the previous grapheme. macOS usually delivers the precomposed
+    /// character instead; this keeps a decomposed sequence matchable.
+    private static func isCombiningMark(_ character: Character) -> Bool {
+        guard character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first else {
+            return false
+        }
+        return scalar.properties.isGraphemeExtend
     }
 
     public func character(at logicalIndex: Int) -> Character {

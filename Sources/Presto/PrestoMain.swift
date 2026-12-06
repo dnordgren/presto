@@ -3,6 +3,7 @@ import AppKit
 
 @main
 enum PrestoMain {
+    @MainActor
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()

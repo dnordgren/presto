@@ -15,7 +15,7 @@ final class ConfigWatcher {
     private var sources: [DispatchSourceFileSystemObject] = []
     private var descriptors: [Int32] = []
     private var pending: DispatchWorkItem?
-    var onChange: () -> Void = {}
+    var onChange: @Sendable () -> Void = {}
 
     init(directory: URL) {
         self.directory = directory

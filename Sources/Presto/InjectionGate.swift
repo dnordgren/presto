@@ -3,7 +3,7 @@ import Foundation
 
 /// Set for the duration of a synthetic injection burst so the tap callback can
 /// drop re-entrant deliveries of events this process just posted.
-final class InjectionGate {
+final class InjectionGate: @unchecked Sendable {
     private let lock = NSLock()
     private var injecting = false
 

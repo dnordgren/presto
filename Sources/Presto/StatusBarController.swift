@@ -9,6 +9,7 @@ struct MenuModel: Equatable {
     var configError: String?
     var launchAtLogin: Bool
     var canTogglePause: Bool
+    var skippedMatches: Int
 }
 
 protocol PrestoMenuDelegate: AnyObject {
@@ -29,7 +30,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         userPaused: false,
         configError: nil,
         launchAtLogin: false,
-        canTogglePause: false
+        canTogglePause: false,
+        skippedMatches: 0
     )
 
     init(delegate: PrestoMenuDelegate) {
@@ -68,6 +70,17 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         if let error = model.configError, !error.isEmpty {
             let trimmed = error.count > 140 ? String(error.prefix(137)) + "..." : error
             let item = NSMenuItem(title: "Config error: \(trimmed)", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+
+        if model.skippedMatches > 0 {
+            let noun = model.skippedMatches == 1 ? "match" : "matches"
+            let item = NSMenuItem(
+                title: "Skipped \(model.skippedMatches) unsupported \(noun)",
+                action: nil,
+                keyEquivalent: ""
+            )
             item.isEnabled = false
             menu.addItem(item)
         }

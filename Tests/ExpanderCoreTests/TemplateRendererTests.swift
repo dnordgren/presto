@@ -191,6 +191,23 @@ final class TemplateRendererTests: XCTestCase {
         XCTAssertEqual(rendered.cursorBackSteps, 2)
     }
 
+    func testMissingShellNameWarns() {
+        let renderer = makeRenderer(shell: ProcessShellRunner())
+        let rendered = renderer.render(
+            template: "{{o}}",
+            locals: [
+                VariableDefinition(
+                    name: "o",
+                    type: "shell",
+                    params: VariableParams(cmd: "echo hi", shell: "not-a-real-shell-name")
+                ),
+            ],
+            globals: []
+        )
+        XCTAssertEqual(rendered.text, "")
+        XCTAssertEqual(rendered.warnings, ["shell variable 'o' failed to launch"])
+    }
+
     func testUnknownVariableTypeBecomesEmptyAndWarns() {
         let renderer = makeRenderer()
         let rendered = renderer.render(
