@@ -181,11 +181,18 @@ if ! xcrun vtool -show-build "$BIN"; then
   exit 1
 fi
 
+ICON="$ROOT/Resources/AppIcon.icns"
+if [[ ! -f "$ICON" ]]; then
+  echo "App icon missing at $ICON" >&2
+  exit 1
+fi
+
 APP="$ROOT/dist/Presto.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Presto"
 chmod +x "$APP/Contents/MacOS/Presto"
+cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -198,8 +205,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <string>Presto</string>
   <key>CFBundleExecutable</key>
   <string>Presto</string>
-  <key>CFBundleIconName</key>
-  <string>text.cursor</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>com.dnordgren.presto</string>
   <key>CFBundleInfoDictionaryVersion</key>
