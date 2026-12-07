@@ -86,6 +86,22 @@ jobs:
             exit 1
           fi
 
+      - name: Lint scripts
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: |
+          set -euo pipefail
+          if [[ ! -x scripts/build-app.sh ]]; then
+            echo "scripts/build-app.sh must be executable in git (run: git update-index --chmod=+x scripts/build-app.sh)." >&2
+            exit 1
+          fi
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            brew install shellcheck
+          fi
+          shellcheck scripts/build-app.sh
+
       - name: Run tests
         run: |
           set -euo pipefail
@@ -97,13 +113,33 @@ jobs:
             echo "Dry run: this run will not create a release, a tag, or a cask commit."
           fi
           swift test 2>&1 | tee dist/swift-test.log
+          if grep -Eq '^(.*(/Sources/|/Tests/).*: warning: )' dist/swift-test.log; then
+            echo "Build emitted warnings in Sources/ or Tests/." >&2
+            exit 1
+          fi
+
+      - name: Run soak memory smoke check
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          swift run -c release soak 50000 2>&1 | tee dist/soak.log
+          delta_kb="$(awk -F'delta=' '/delta=/{sub(/KB.*/, "", $2); print $2}' dist/soak.log | tail -n 1)"
+          if [[ ! "$delta_kb" =~ ^-?[0-9]+$ ]]; then
+            echo "Could not parse soak RSS delta from dist/soak.log" >&2
+            exit 1
+          fi
+          if (( delta_kb >= 4096 )); then
+            echo "Soak memory delta ${delta_kb} KB exceeded 4096 KB cap." >&2
+            exit 1
+          fi
+          echo "Soak memory delta OK: ${delta_kb} KB"
 
       - name: Build Presto.app
         run: |
           set -euo pipefail
           mkdir -p dist
-          chmod +x scripts/build-app.sh
           ./scripts/build-app.sh 2>&1 | tee dist/build-app.log
+          plutil -lint dist/Presto.app/Contents/Info.plist
 
       - name: Zip app and write checksums
         id: checksum
