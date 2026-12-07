@@ -122,9 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          swift build -c release --target soak
-          bin_dir="$(swift build -c release --show-bin-path)"
-          "${bin_dir}/soak" 50000 2>&1 | tee dist/soak.log
+          swift run -c release soak 50000 2>&1 | tee dist/soak.log
           delta_kb="$(awk -F'delta=' '/delta=/{sub(/KB.*/, "", $2); print $2}' dist/soak.log | tail -n 1)"
           if [[ ! "$delta_kb" =~ ^-?[0-9]+$ ]]; then
             echo "Could not parse soak RSS delta from dist/soak.log" >&2
