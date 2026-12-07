@@ -18,19 +18,31 @@ let package = Package(
             name: "ExpanderCore",
             dependencies: [
                 .product(name: "Yams", package: "Yams"),
+            ],
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency"),
             ]
         ),
         .executableTarget(
             name: "Presto",
-            dependencies: ["ExpanderCore"]
+            dependencies: ["ExpanderCore"],
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency"),
+            ]
         ),
         .executableTarget(
             name: "soak",
-            dependencies: ["ExpanderCore"]
+            dependencies: ["ExpanderCore"],
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency"),
+            ]
         ),
         .testTarget(
             name: "ExpanderCoreTests",
-            dependencies: ["ExpanderCore"]
+            dependencies: ["ExpanderCore"],
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency"),
+            ]
         ),
     ]
 )

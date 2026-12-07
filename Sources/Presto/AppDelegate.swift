@@ -5,6 +5,7 @@ import ExpanderCore
 import Foundation
 import os
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
     private let log = Logger(subsystem: "com.dnordgren.presto", category: "app")
     private let launchedAt = Date()
@@ -160,9 +161,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, PrestoMenuDelegate {
     }
 
     private func promptForAccessibility() -> Bool {
-        // Newer SDKs import this CFString constant as Unmanaged<CFString>.
-        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        let options = [promptKey: true] as CFDictionary
+        // The C header declares `kAXTrustedCheckOptionPrompt` as a mutable global
+        // (`extern CFStringRef`), which triggers a Swift 6 concurrency diagnostic.
+        // Its documented string value is "AXTrustedCheckOptionPrompt".
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
     }
 

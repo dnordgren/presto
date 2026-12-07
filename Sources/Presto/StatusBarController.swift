@@ -12,6 +12,7 @@ struct MenuModel: Equatable {
     var skippedMatches: Int
 }
 
+@MainActor
 protocol PrestoMenuDelegate: AnyObject {
     func prestoTogglePause()
     func prestoReloadConfig()
@@ -20,6 +21,7 @@ protocol PrestoMenuDelegate: AnyObject {
     func prestoMenuWillOpen()
 }
 
+@MainActor
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
