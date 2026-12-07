@@ -87,11 +87,18 @@ jobs:
           fi
 
       - name: Lint scripts
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
         run: |
           set -euo pipefail
           if [[ ! -x scripts/build-app.sh ]]; then
             echo "scripts/build-app.sh must be executable in git (run: git update-index --chmod=+x scripts/build-app.sh)." >&2
             exit 1
+          fi
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            brew install shellcheck
           fi
           shellcheck scripts/build-app.sh
 
