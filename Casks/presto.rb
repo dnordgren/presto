@@ -1,8 +1,8 @@
 # version and sha256 are rewritten by .github/workflows/release.yml when a v* tag is pushed.
 # 0.0.0 is a placeholder until the first release asset exists.
 cask "presto" do
-  version "0.0.0"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  version "0.1.0"
+  sha256 "4718b29e0e189e64687b954c23df7bbe2539e7e8d451c029f94c64c43eb997dd"
 
   url "https://github.com/dnordgren/presto/releases/download/v#{version}/Presto-#{version}-macos.zip",
       verified: "github.com/dnordgren/presto/"
