@@ -114,7 +114,15 @@ final class ExpansionEngine: @unchecked Sendable {
                 log.error("Expansion warning: \(warning, privacy: .public)")
             }
             let delay = store.snapshot.settings.pasteRestoreDelayMs
-            injector.perform(command, pasteRestoreDelayMs: delay)
+            let injected = injector.perform(command, pasteRestoreDelayMs: delay) {
+                guard let sequence else { return false }
+                return self.sequencer.current() != sequence
+            }
+            if !injected {
+                session.rollbackUninjectedExpansion()
+                log.error("Skipped expansion because input arrived during settle window")
+                return
+            }
             session.noteInjectionFinished(at: Date())
         case .undo(let command):
             injector.performUndo(command)

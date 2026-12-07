@@ -257,9 +257,9 @@ public final class ProcessShellRunner: ShellRunning {
     }
 
     /// Signals the child's process group when it is the leader, so `sh -c` grandchildren
-    /// die with the shell. Never signals the caller's own group. swift-corelibs
-    /// `Process` spawns with `POSIX_SPAWN_SETPGROUP`; Apple's Process still needs a
-    /// macOS check. On Linux, also walk `/proc/<pid>/task/<pid>/children`.
+    /// die with the shell. Never signals the caller's own group. Both swift-corelibs
+    /// `Process` and Apple's `Foundation.Process` spawn children in their own process
+    /// group (`pgid == pid`). On Linux, also walk `/proc/<pid>/task/<pid>/children`.
     private static func signalTree(_ pid: pid_t, _ signal: Int32) {
         guard pid > 0 else { return }
         #if os(Linux)
